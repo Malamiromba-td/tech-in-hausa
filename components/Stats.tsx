@@ -6,8 +6,8 @@ export default function Stats() {
   const stats = [
     { num: "200+", label: t("hours") },
     { num: "3M+", label: t("impressions") },
-    { num: "300K+", label: t("reach") },
-    { num: "60K+", label: t("community") },
+    { num: "500K+", label: t("reach") },
+    { num: "70K+", label: t("community") },
     { num: "5K+", label: t("subscribers") },
   ];
 
