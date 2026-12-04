@@ -8,47 +8,31 @@ export default function About() {
   return (
     <section className="bg-indigo-tint">
       <div className="mx-auto grid max-w-6xl items-center gap-15 px-5 md:px-8 py-14 md:py-22 md:grid-cols-[0.85fr_1.15fr]">
-        <div className="relative aspect-[4/5] overflow-hidden rounded-md bg-indigo-deep">
-          {/*<svg viewBox="0 0 300 375" className="absolute inset-0">
-            <rect width="300" height="375" fill="var(--color-indigo-deep)" />
-            <g opacity="0.9">
-              <path
-                d="M150 40 L230 120 L150 200 L70 120 Z"
-                fill="none"
-                stroke="var(--color-gold)"
-                strokeWidth="1.4"
-              />
-              <path
-                d="M150 90 L190 130 L150 170 L110 130 Z"
-                fill="none"
-                stroke="var(--color-gold)"
-                strokeWidth="1.4"
-              />
-              <circle cx="150" cy="130" r="5" fill="var(--color-gold)" />
-              <path
-                d="M60 260 L150 350 L240 260"
-                fill="none"
-                stroke="var(--color-gold-soft)"
-                strokeWidth="1"
-                opacity="0.6"
-              />
-              <path
-                d="M60 300 L150 375 L240 300"
-                fill="none"
-                stroke="var(--color-gold-soft)"
-                strokeWidth="1"
-                opacity="0.4"
-              />
-            </g>
-          </svg>*/}
-          <Image
-            src="image.png"
-            alt={t("imageAlt")}
-            fill
-            sizes="(min-width: 1152px) 440px, (min-width: 768px) 40vw, 100vw"
-            className="object-cover"
+        <div className="group relative mr-3 mb-3 md:mr-4 md:mb-4">
+          {/* Offset gold frame behind */}
+          <div
+            aria-hidden
+            className="absolute inset-0 translate-x-3 translate-y-3 rounded-md border-[1.5px] border-gold transition-transform duration-500 ease-out group-hover:translate-x-1.5 group-hover:translate-y-1.5 motion-reduce:transition-none md:translate-x-4 md:translate-y-4 md:group-hover:translate-x-2 md:group-hover:translate-y-2"
           />
+
+          {/* Mat + image */}
+          <div className="relative aspect-[4/5] overflow-hidden rounded-md border-[6px] border-white bg-indigo-deep shadow-[0_18px_40px_-18px_rgba(0,0,0,0.45)]">
+            <Image
+              src="/image.png"
+              alt={"community/teaching image"}
+              fill
+              sizes="(min-width: 1152px) 440px, (min-width: 768px) 40vw, 100vw"
+              className="object-cover transition-transform duration-700 ease-out group-hover:scale-105 motion-reduce:transition-none"
+            />
+
+            {/* Inner keyline */}
+            <div
+              aria-hidden
+              className="pointer-events-none absolute inset-2.5 border border-gold-soft/80 transition-all duration-500 group-hover:inset-4 motion-reduce:transition-none"
+            />
+          </div>
         </div>
+
         <div>
           <div className="mb-3.5 text-[14.5px] font-medium text-indigo">
             {t("eyebrow")}
@@ -69,4 +53,4 @@ export default function About() {
       </div>
     </section>
   );
-}
+            }
