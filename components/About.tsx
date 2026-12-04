@@ -1,3 +1,4 @@
+import Image from "next/image";
 import { useTranslations } from "next-intl";
 import { Link } from "@/i18n/navigation";
 
@@ -8,7 +9,7 @@ export default function About() {
     <section className="bg-indigo-tint">
       <div className="mx-auto grid max-w-6xl items-center gap-15 px-5 md:px-8 py-14 md:py-22 md:grid-cols-[0.85fr_1.15fr]">
         <div className="relative aspect-[4/5] overflow-hidden rounded-md bg-indigo-deep">
-          <svg viewBox="0 0 300 375" className="absolute inset-0">
+          {/*<svg viewBox="0 0 300 375" className="absolute inset-0">
             <rect width="300" height="375" fill="var(--color-indigo-deep)" />
             <g opacity="0.9">
               <path
@@ -39,7 +40,14 @@ export default function About() {
                 opacity="0.4"
               />
             </g>
-          </svg>
+          </svg>*/}
+          <Image
+            src="/images/about.jpg"
+            alt={t("imageAlt")}
+            fill
+            sizes="(min-width: 1152px) 440px, (min-width: 768px) 40vw, 100vw"
+            className="object-cover"
+          />
         </div>
         <div>
           <div className="mb-3.5 text-[14.5px] font-medium text-indigo">
