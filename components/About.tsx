@@ -42,7 +42,7 @@ export default function About() {
             </g>
           </svg>*/}
           <Image
-            src="/images/about.jpg"
+            src="image.png"
             alt={t("imageAlt")}
             fill
             sizes="(min-width: 1152px) 440px, (min-width: 768px) 40vw, 100vw"
