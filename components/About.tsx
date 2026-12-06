@@ -18,9 +18,9 @@ export default function About() {
           />
 
           {/* Mat + image */}
-          <div className="relative aspect-[4/5] overflow-hidden rounded-md border-[6px] border-white bg-indigo-deep shadow-[0_18px_40px_-18px_rgba(0,0,0,0.45)]">
+          {/* <div className="relative aspect-[4/5] overflow-hidden rounded-md border-[6px] border-white bg-indigo-deep shadow-[0_18px_40px_-18px_rgba(0,0,0,0.45)]">*/}
             <AboutGallery/>
-          </div>
+          {/*</div>*/}
         </div>
 
         <div>
