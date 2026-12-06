@@ -1,6 +1,7 @@
 import Image from "next/image";
 import { useTranslations } from "next-intl";
 import { Link } from "@/i18n/navigation";
+import AboutGallery from "@/components/AboutGallery";
 
 export default function About() {
   const t = useTranslations("about");
@@ -17,20 +18,22 @@ export default function About() {
 
           {/* Mat + image */}
           <div className="relative aspect-[4/5] overflow-hidden rounded-md border-[6px] border-white bg-indigo-deep shadow-[0_18px_40px_-18px_rgba(0,0,0,0.45)]">
-            <Image
+            {/* <Image
               src="/image.png"
               alt={"community/teaching image"}
               fill
               sizes="(min-width: 1152px) 440px, (min-width: 768px) 40vw, 100vw"
               className="object-cover transition-transform duration-700 ease-out group-hover:scale-105 motion-reduce:transition-none"
-            />
+            />*/}
+            
 
             {/* Inner keyline */}
-            <div
+            {/*<div
               aria-hidden
               className="pointer-events-none absolute inset-2.5 border border-gold-soft/80 transition-all duration-500 group-hover:inset-4 motion-reduce:transition-none"
             />
-          </div>
+          </div>*/}
+            <AboutGallery/>
         </div>
 
         <div>
