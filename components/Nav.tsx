@@ -23,7 +23,7 @@ useEffect(() => {
     { href: "/", label: t("home") },
     //{ href: "/bidiyo", label: t("videos") },
     { href: "/videos", label: t("videos") },
-    { href: "/blog", label: t("blog") },
+    { href: "https://newsletter.techinhausa.org/", label: t("blog") },
     { href: "/research", label: t("research") },
     { href: "/about", label: t("about") },
   ];
