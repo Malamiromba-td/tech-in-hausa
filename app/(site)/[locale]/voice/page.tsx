@@ -1,11 +1,29 @@
 'use client';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 
+const examples = [
+  ["Gabatarwa", "Barkanmu da sake haɗuwa a TechInHausa. A yau za mu koyi yadda ake sarrafa sauti da waya."],
+  ["Labari", "Da sanyin safiya, Hauwa ta buɗe ƙofar gida. A bakin ƙofa ta hangi wata takarda da aka rubuta sunanta a kai."],
+  ["Sanarwa", "Muna gayyatarku zuwa taronmu ranar Asabar. Za mu fara da ƙarfe huɗu na yamma. A zo lafiya!"],
+];
+
 export default function VoicePage() {
   const [text,setText] = useState('');
   const [busy,setBusy] = useState(false);
   const [message,setMessage] = useState('');
   const [audio,setAudio] = useState<{url:string; extension:string}>();
+  const editor = useRef<HTMLTextAreaElement>(null);
+  const [greeting, setGreeting] = useState("Barka da zuwa");
+  useEffect(() => {
+    const update = () => {
+      const hour = new Date().getHours();
+      setGreeting(hour < 12 ? "Barka da safiya" : hour < 17 ? "Barka da rana" : "Barka da yamma");
+    };
+    update();
+    document.title = "techinhausaVOX · Rubutu zuwa murya";
+    const timer = window.setInterval(update, 60000);
+    return () => window.clearInterval(timer);
+  }, []);
   const attempt = useRef<{text:string; requestId:string} | null>(null);
   useEffect(() => () => { if (audio) URL.revokeObjectURL(audio.url); }, [audio]);
   async function generate(event:FormEvent) {
@@ -30,17 +48,43 @@ export default function VoicePage() {
     } catch { setMessage('Haɗin ya katse. A sake gwadawa.'); }
     finally { setBusy(false); }
   }
-  return <main lang="ha" className="mx-auto max-w-3xl px-6 py-12">
-    <a href="/" className="underline">TechInHausa</a>
-    <h1 className="mt-10 text-4xl font-semibold">Rubutu zuwa murya</h1>
-    <p className="my-4">Rubuta saƙonka da Hausa. Za a aika shi zuwa Awarri domin samar da sautin da za ka iya saurara ko saukewa.</p>
-    <form onSubmit={generate} className="space-y-4 rounded-xl border p-5">
-      <label htmlFor="script" className="block font-semibold">Rubutunka</label>
-      <textarea id="script" rows={6} maxLength={1500} required value={text} onChange={e=>setText(e.target.value)} className="w-full rounded-md border p-3" placeholder="Barkanmu da sake haɗuwa a TechInHausa." />
-      <small className="block">{text.length} / 1,500</small>
-      <button disabled={busy || !text.trim()} className="rounded-md bg-slate-900 px-4 py-3 text-white disabled:opacity-50">Maida rubutu zuwa murya</button>
+  return <main className="vox" lang="ha">
+    <aside><a className="word" href="/voice">techinhausa<b>VOX</b></a>
+      <div className="tool"><span aria-hidden="true">≋</span> Rubutu zuwa murya</div>
+      <a className="back" href="/">← TechInHausa</a>
+    </aside>
+    <section className="desk"><div className="studio">
+      <header><h1><span aria-hidden="true">✳</span> {greeting}!</h1>
+        <p>Me kake son ji a yau? Rubuta saƙonka da Hausa.</p></header>
+      <div className="compose">
+        <div className="mascot" aria-hidden="true"><i/><i/><em/></div>
+        <form onSubmit={generate}>
+          <textarea aria-label="Rubutunka" ref={editor} rows={4} required maxLength={1500} value={text}
+            onChange={e=>setText(e.target.value)} placeholder="Rubuta ko manna rubutunka a nan…" />
+          <div className="actions"><small>{text.length} / 1,500</small>
+            <button type="submit" disabled={busy || !text.trim()}>Maida rubutu zuwa murya <span aria-hidden="true">↑</span></button></div>
+        </form>
+      </div>
+      <section className="examples" aria-label="Misalan rubutu"><p>Gwada ɗaya daga cikin waɗannan</p>
+        {examples.map(([label, sample]) => <button key={label} disabled={busy} onClick={() => {setText(sample);editor.current?.focus();}}>{label}</button>)}</section>
       <p role="status">{message}</p>
-      {audio && <div className="space-y-3"><audio controls src={audio.url} className="w-full" /><a className="underline" href={audio.url} download={'techinhausa.'+audio.extension}>Sauke sauti</a></div>}
-    </form>
+      {audio && <div className="sound"><audio controls src={audio.url}/><a href={audio.url} download={'techinhausaVOX.'+audio.extension}>Sauke sauti ↓</a></div>}
+      <footer>Awarri na sarrafa rubutunka don samar da murya.</footer>
+    </div></section>
+    <style>{`
+      .vox{min-height:100svh;display:grid;grid-template-columns:clamp(195px,19vw,276px) 1fr;color:#162d31;background:#fff;font-family:"Work Sans",system-ui,sans-serif}
+      .vox aside{display:flex;flex-direction:column;padding:35px 20px;border-right:1px solid #e2e9e7;gap:40px}
+      .vox .word{font-size:clamp(21px,2vw,30px);letter-spacing:-1.8px;font-weight:650;color:#154d53;text-decoration:none}.vox .word b{color:#c64a30;font-weight:850}
+      .vox .tool{background:#edf7f5;color:#14665f;border-radius:14px;padding:12px;font-weight:600}.tool span{margin-right:6px}.vox .back{margin-top:auto;color:#43645f;font-size:14px}
+      .vox .desk{padding:clamp(65px,11vh,140px) clamp(18px,5vw,90px);background:radial-gradient(ellipse at 70% 28%,#edf9f830,transparent 53%),radial-gradient(ellipse at 12% 0%,#fff1eeb0,transparent 45%)}.vox .studio{max-width:900px;margin:auto}
+      .vox header{text-align:center}.vox h1{font:730 clamp(32px,4.2vw,64px)/1.13 "Work Sans",system-ui,sans-serif;letter-spacing:-.055em;margin:0}.vox h1 span{color:#ed694d;font-size:.65em;vertical-align:middle}.vox header p{color:#5a6b6b;margin:12px 0}
+      .vox .compose{position:relative;margin-top:90px}.vox form{position:relative;border:1px solid #d4e0de;border-radius:25px;background:#f8fafb;overflow:hidden;box-shadow:0 18px 54px #1b494912;padding:clamp(18px,3vw,32px)}
+      .vox form:before{content:"";position:absolute;inset:0 0 auto;height:3px;background:linear-gradient(90deg,#279d9b,#9d7399,#fa785a,transparent)}
+      .vox textarea{display:block;width:100%;min-height:100px;resize:vertical;background:transparent;border:0;color:#203536;font:inherit;font-size:clamp(17px,2vw,24px);line-height:1.5;padding:4px}.vox textarea::placeholder{color:#657777}
+      .vox .actions{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:12px}.vox small,.vox footer,.vox .examples p{font-size:13px;color:#546b69}.vox button{cursor:pointer}.vox button:disabled{cursor:default}.vox .actions button{background:#bb442e;color:white;border:0;border-radius:14px;padding:12px 16px;font:600 14px/1.4 inherit;font-family:inherit;font-weight:600}.vox .actions button:disabled{background:#986054}.vox .actions button span{margin-left:5px}
+      .vox .mascot{position:absolute;z-index:1;right:12%;top:-57px;width:75px;height:59px;transform:rotate(7deg);border-radius:50% 50% 18% 18%;background:linear-gradient(145deg,#41dcd0,#168e87);box-shadow:inset -6px -4px 9px #005d622b;pointer-events:none}.vox .mascot i{position:absolute;top:17px;left:16px;width:14px;height:20px;background:#fff;border-radius:50%}.vox .mascot i+i{left:43px}.vox .mascot i:after{content:"";position:absolute;width:7px;height:9px;background:#17383b;border-radius:50%;bottom:3px;left:1px}.vox .mascot em{position:absolute;top:39px;left:30px;width:15px;height:7px;background:#17464a;border-radius:0 0 12px 12px}
+      .vox .examples{margin:22px 0}.vox .examples p{margin:0 0 9px}.vox .examples button{border:1px solid #cedbd9;border-radius:99px;padding:7px 15px;margin:0 7px 6px 0;background:#fff;color:#235650}.vox .examples button:hover{background:#e9f6f3}.vox .sound{display:flex;flex-wrap:wrap;align-items:center;gap:15px}.vox .sound audio{max-width:100%}.vox footer{margin-top:25px}.vox :focus-visible{outline:2px solid #14837b;outline-offset:2px}
+      @media(max-width:700px){.vox{display:block}.vox aside{flex-direction:row;align-items:center;justify-content:space-between;border:0;border-bottom:1px solid #e2e9e7;padding:15px 20px}.vox .tool{display:none}.vox .back{margin:0}.vox .desk{padding:52px 16px;min-height:85svh}.vox .compose{margin-top:72px}.vox .actions button{font-size:13px}.vox .actions small{white-space:nowrap}}
+    `}</style>
   </main>;
 }
