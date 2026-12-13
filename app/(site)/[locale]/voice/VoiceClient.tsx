@@ -1,5 +1,7 @@
 'use client';
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+
+import VoiceAccess, {voiceHeaders} from './VoiceAccess';
 
 const examples = [
   ["Gabatarwa", "Barkanmu da sake haɗuwa a TechInHausa. A yau za mu koyi yadda ake sarrafa sauti da waya."],
@@ -12,6 +14,14 @@ export default function VoicePage() {
   const [busy,setBusy] = useState(false);
   const [message,setMessage] = useState('');
   const [audio,setAudio] = useState<{url:string; extension:string}>();
+  const [gate,setGate]=useState(false);
+  const closeGate=useCallback(()=>{setGate(false);sessionStorage.removeItem('vox-checkout');localStorage.removeItem('vox-resume-account');},[]);
+  useEffect(()=>{
+    if(sessionStorage.getItem('vox-checkout') || localStorage.getItem('vox-resume-account')) {
+      setGate(true);
+      setText(sessionStorage.getItem('vox-script') || '');
+    }
+  },[]);
   const editor = useRef<HTMLTextAreaElement>(null);
   const [greeting, setGreeting] = useState("Barka da zuwa");
   useEffect(() => {
@@ -35,8 +45,16 @@ export default function VoicePage() {
     setMessage('Ana shirya sauti…');
     if (attempt.current?.text !== script) attempt.current = {text:script,requestId:crypto.randomUUID()};
     try {
-      const response = await fetch('/api/voice',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(attempt.current),signal:AbortSignal.timeout(90000)});
+      const response = await fetch('/api/voice',{method:'POST',headers:{'Content-Type':'application/json',...await voiceHeaders()},body:JSON.stringify(attempt.current),signal:AbortSignal.timeout(90000)});
       if (!response.ok) {
+        const code = (await response.json().catch(()=>({}))).code;
+        if (code==='signup' || code==='payment' || code==='session') {
+          attempt.current=null;
+          sessionStorage.setItem('vox-checkout','1');
+          sessionStorage.setItem('vox-script',script);
+          setGate(true);setMessage('');return;
+        }
+        if (code==='duplicate' || code==='generation') attempt.current=null;
         setMessage(response.status === 503 ? 'Har yanzu ana haɗa wannan shafi da Awarri.' : response.status === 429 ? 'An kai iyakar amfani. A sake gwadawa daga baya.' : 'An samu matsala wajen samar da sauti. A sake gwadawa.');
         return;
       }
@@ -44,11 +62,13 @@ export default function VoicePage() {
       if (!blob.size || !['audio/wav','audio/mpeg'].includes(blob.type)) throw Error();
       setAudio({url:URL.createObjectURL(blob),extension:blob.type === 'audio/wav' ? 'wav':'mp3'});
       attempt.current = null;
+      sessionStorage.removeItem('vox-script');
       setMessage('An gama. Saurari sautinka.');
     } catch { setMessage('Haɗin ya katse. A sake gwadawa.'); }
     finally { setBusy(false); }
   }
   return <main className="vox" lang="ha">
+    <VoiceAccess gate={gate} close={closeGate} notify={setMessage} />
     <aside><a className="word" href="/voice">techinhausa<b>VOX</b></a>
       <div className="tool"><span aria-hidden="true">≋</span> Rubutu zuwa murya</div>
       <a className="back" href="/">← TechInHausa</a>
@@ -85,6 +105,9 @@ export default function VoicePage() {
       .vox .mascot{position:absolute;z-index:1;right:12%;top:-57px;width:75px;height:59px;transform:rotate(7deg);border-radius:50% 50% 18% 18%;background:linear-gradient(145deg,#41dcd0,#168e87);box-shadow:inset -6px -4px 9px #005d622b;pointer-events:none}.vox .mascot i{position:absolute;top:17px;left:16px;width:14px;height:20px;background:#fff;border-radius:50%}.vox .mascot i+i{left:43px}.vox .mascot i:after{content:"";position:absolute;width:7px;height:9px;background:#17383b;border-radius:50%;bottom:3px;left:1px}.vox .mascot em{position:absolute;top:39px;left:30px;width:15px;height:7px;background:#17464a;border-radius:0 0 12px 12px}
       .vox .examples{margin:22px 0}.vox .examples p{margin:0 0 9px}.vox .examples button{border:1px solid #cedbd9;border-radius:99px;padding:7px 15px;margin:0 7px 6px 0;background:#fff;color:#235650}.vox .examples button:hover{background:#e9f6f3}.vox .sound{display:flex;flex-wrap:wrap;align-items:center;gap:15px}.vox .sound audio{max-width:100%}.vox footer{margin-top:25px}.vox :focus-visible{outline:2px solid #14837b;outline-offset:2px}
       @media(max-width:700px){.vox{display:block}.vox aside{flex-direction:row;align-items:center;justify-content:space-between;border:0;border-bottom:1px solid #e2e9e7;padding:15px 20px}.vox .tool{display:none}.vox .back{margin:0}.vox .desk{padding:52px 16px;min-height:85svh}.vox .compose{margin-top:72px}.vox .actions button{font-size:13px}.vox .actions small{white-space:nowrap}}
+      .vox,.vox *{box-sizing:border-box}.vox .desk,.vox .studio,.vox textarea{min-width:0}.vox .actions,.vox aside{flex-wrap:wrap}.vox button,.vox .back{min-height:44px}.vox .back{display:inline-flex;align-items:center}
+      .vox-dialog{position:fixed;inset:0;margin:auto;width:min(420px,calc(100% - 32px));max-height:85svh;overflow:auto;padding:24px;border:1px solid #ccdcd8;border-radius:20px;background:white;color:#163834}.vox-dialog::backdrop{background:#102b2b80}.vox-dialog h2{font-size:22px;margin:10px 0}.vox-dialog p{margin:12px 0}.vox-dialog .dismiss{float:right;width:44px}.vox .vox-dialog form{padding:12px;box-shadow:none}.vox-dialog input{display:block;width:100%;padding:10px;border:1px solid #869e9b;font-size:16px}.vox-dialog form button{margin-top:12px;padding:8px 14px;background:#155c53;color:white;border-radius:10px}
+      @media(max-width:420px){.vox aside{gap:8px}.vox .actions{flex-direction:column;align-items:stretch}.vox .actions button{width:100%}.vox .desk{padding:36px 12px}.vox .sound audio{width:100%}.vox .examples button{margin-bottom:8px}}
     `}</style>
   </main>;
 }
