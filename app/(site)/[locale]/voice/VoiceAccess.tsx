@@ -10,15 +10,21 @@ export async function voiceHeaders(): Promise<Record<string, string>> {
   return token ? { Authorization: "Bearer " + token } : {};
 }
 
+export type Wallet = {
+  mode:"test"|"live"; balance:number; trial:number;
+  packs:{name:string;id:string;credits:number;kobo:number}[];
+  history:{ref:string;kind:string;units:number;kobo:number;state:string;created_at:string}[];
+  people?:{id:string;display_name:string;email:string;verified:boolean;paid_kobo:number;balance:number;used:number;purchased:number}[];
+};
 export default function VoiceAccess({
   gate, open,
   close,
-  notify,
+  notify, wallet, setWallet, revision,
 }: {
-  gate: boolean;
-  open: () => void;
+  gate: boolean; open: () => void;
   close: () => void;
   notify: (s: string) => void;
+  wallet?: Wallet; setWallet:(v:Wallet|undefined)=>void; revision:number;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [email, setEmail] = useState("");
@@ -69,17 +75,27 @@ export default function VoiceAccess({
   const [signed, setSigned] = useState(false);
   const [busy, setBusy] = useState(false);
   const [hint, setHint] = useState("");
-  const [pack, setPack] = useState<{
-    available: boolean;
-    amount: number;
-    credits: number;
-  }>();
-  useEffect(() => {
-    const sub = auth?.auth.onAuthStateChange((_event, session) =>
-      setSigned(Boolean(session)),
-    );
-    return () => sub?.data.subscription.unsubscribe();
-  }, []);
+  const [page,setPage]=useState(0);
+  const [identity,setIdentity]=useState("");
+  const [refresh,setRefresh]=useState(0);
+  useEffect(()=>{
+    const sub=auth?.auth.onAuthStateChange((_event,session)=>{
+      setIdentity(session?.user.email||"");
+      setSigned(Boolean(session));
+      if(!session) setWallet(undefined);
+    });
+    return ()=>sub?.data.subscription.unsubscribe();
+  },[setWallet]);
+  useEffect(()=>{
+    let current=true;
+    if(!identity) return;
+    (async()=>{
+      const r=await fetch("/api/voice/checkout?start="+page*50,{headers:await voiceHeaders(),cache:"no-store"});
+      const body=r.ok ? await r.json() : undefined;
+      if(current) setWallet(body);
+    })().catch(()=>{if(current)setWallet(undefined)});
+    return ()=>{current=false};
+  },[identity,page,refresh,revision,gate,setWallet]);
   useEffect(() => {
     if (!gate) {
       dialog.current?.close();
@@ -93,11 +109,6 @@ export default function VoiceAccess({
       initialError.current="";
       history.replaceState(null,"",location.pathname);
     }
-    if (!auth) return;
-    fetch("/api/voice/checkout")
-      .then((r) => r.json())
-      .then(setPack)
-      .catch(() => setPack(undefined));
   }, [gate]);
   useEffect(() => {
     const ref = new URLSearchParams(location.search).get("reference");
@@ -113,6 +124,7 @@ export default function VoiceAccess({
       });
       if (r.ok) {
         history.replaceState(null, "", location.pathname);
+        setRefresh(v=>v+1);
         close();
         notify("Payment confirmed. Your credits are ready.");
       } else
@@ -121,7 +133,7 @@ export default function VoiceAccess({
         );
     })().catch(() => notify("We could not verify this payment. Please check your history before paying again."));
   }, [signed, close, notify]);
-  async function proceed() {
+  async function proceed(pack?:string) {
     setBusy(true);
     try {
       if (!signed && auth) {
@@ -153,9 +165,10 @@ export default function VoiceAccess({
         }
         return;
       }
+      if(!pack) return;
       const r = await fetch("/api/voice/checkout", {
         method: "POST",
-        headers: await voiceHeaders(),
+        headers: {"Content-Type":"application/json",...await voiceHeaders()}, body: JSON.stringify({pack}),
       });
       const result = await r.json();
       if (!r.ok) throw Error();
@@ -188,11 +201,35 @@ export default function VoiceAccess({
       >
         ×
       </button>
-      {!pack?.available ? <div className="vox-join">
+      <div className="vox-join">
         <strong style={{color:"#14736a",letterSpacing:2}}>VOX</strong>
         {signed && auth ? <>
           <h2 id="vox-gate-title">Your VOX account</h2>
-          <p>You’re signed in. We’ll email you when more access is available.</p>
+          <p style={{overflowWrap:"anywhere"}}>{identity}</p>
+          {wallet ? <>
+            <div style={{background:"#113d38",color:"white",borderRadius:16,padding:18}}>
+              {wallet.mode==="test" && <b>Test mode · No charge or audio generation.</b>}
+              <p style={{fontSize:24,fontWeight:700}}>Credits {wallet.balance}</p>
+              Free credits · {wallet.trial} of 2
+            </div>
+            <p>One credit covers up to 225 characters per request.</p>
+            {wallet.packs.map(p=><button type="button" key={p.id} disabled={busy} onClick={()=>void proceed(p.id)}
+              style={{display:"flex",justifyContent:"space-between",padding:12,width:"100%",border:"1px solid #c8ddd6",borderRadius:12,marginBottom:8}}>
+              <span>{p.name} · {p.credits}</span><b>₦{(p.kobo/100).toLocaleString()}</b>
+            </button>)}
+            <p role="status">{hint}</p>
+            <details><summary>Account history</summary>
+              {wallet.history.map(e=><p key={e.ref}>{new Date(e.created_at).toLocaleDateString()} · {e.kind} · {e.units} · {e.state}
+                {e.kobo>0 && <small style={{display:"block",overflowWrap:"anywhere"}}>₦{e.kobo/100} · {e.ref}</small>}</p>)}
+            </details>
+            {wallet.people && <details style={{marginBlock:18}}><summary>Admin · VOX</summary>
+              {wallet.people.map(p=><article key={p.id} style={{paddingBlock:12,borderBottom:"1px solid #ddd",overflowWrap:"anywhere"}}>
+                <b>{p.display_name}</b><br/>{p.email} · {p.verified?"Verified":"Pending"}<br/>
+                ₦{(p.paid_kobo/100).toLocaleString()} paid · {p.purchased} purchased · {p.used} used · {p.balance} left
+              </article>)}
+              <button disabled={!page} onClick={()=>setPage(page-1)}>Previous</button> · <button disabled={wallet.people.length<50} onClick={()=>setPage(page+1)}>Next</button>
+            </details>}
+          </> : <p>You’re signed in. Your balance is currently unavailable.</p>}
           <button type="button" onClick={() => void auth?.auth.signOut({scope:"local"})}>Log out</button>
         </> : login && auth ? <>
           <h2 id="vox-gate-title">Log in</h2>
@@ -223,45 +260,7 @@ export default function VoiceAccess({
         {auth ? <button style={{marginTop:14,textDecoration:"underline"}} type="button" onClick={()=>{setHint("");setLogin(true);}}>Log in</button> :
           <a style={{display:"block",marginTop:14,textDecoration:"underline"}} href="https://tech-in-hausa.vercel.app/voice?account=1">Log in to VOX</a>}
         </>}
-      </div> : <>
-      <h2 id="vox-gate-title">
-        {signed ? "Buy credits" : "You’ve reached the free limit"}
-      </h2>
-      {!signed && (
-        <p>
-          Log in to buy more voice credits.
-        </p>
-      )}
-      {signed && pack?.available && (
-        <p>
-          {pack.credits.toLocaleString()} characters for ₦
-          {(pack.amount / 100).toLocaleString()}.
-        </p>
-      )}
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            void proceed();
-          }}
-        >
-          {!signed && (
-            <label>
-              Email address
-              <input
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                autoComplete="email"
-              />
-            </label>
-          )}
-          <button disabled={busy || !pack?.available || !auth || (!signed && seconds>0)}>
-            {signed ? "Pay with Paystack" : "Send login link"}
-          </button>
-        </form>
-      <p role="status">{hint}</p>
-      </>}
+      </div>
     </dialog>
   </>);
 }

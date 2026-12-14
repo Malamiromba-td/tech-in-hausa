@@ -1,7 +1,7 @@
 'use client';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 
-import VoiceAccess, {voiceHeaders} from './VoiceAccess';
+import VoiceAccess, {voiceHeaders,type Wallet} from './VoiceAccess';
 
 const examples = [
   ["Introduction", "Barkanmu da sake haɗuwa a TechInHausa. A yau za mu koyi yadda ake sarrafa sauti da waya."],
@@ -11,6 +11,10 @@ const examples = [
 
 export default function VoicePage() {
   const [text,setText] = useState('');
+  const [wallet,setWallet]=useState<Wallet>();
+  const [revision,setRevision]=useState(0);
+  const cost=Math.ceil(Array.from(text.trim()).length/225);
+  const spend=!!wallet && cost>wallet.trial;
   const [busy,setBusy] = useState(false);
   const [seconds,setSeconds] = useState(0);
   const player = useRef<HTMLDialogElement>(null);
@@ -51,7 +55,11 @@ export default function VoicePage() {
   async function generate(event:FormEvent) {
     event.preventDefault();
     const script = text.trim();
-    if (busy || !script) return;
+    if (busy) return;
+    if (!wallet) {setGate(true);return;}
+    if (!script) return;
+    if (spend && wallet.balance<cost) {setMessage("You need more credits. Shorten your script or top up.");setGate(true);return;}
+    if (spend && !window.confirm("This will cost "+cost+" paid credit(s). Continue?")) return;
     setSeconds(0);
     setBusy(true);
     setAudio(undefined);
@@ -68,7 +76,7 @@ export default function VoicePage() {
           credentials: siteGuest ? 'include' : 'same-origin',
           redirect: 'error',
           headers: {'Content-Type': 'application/json', ...auth},
-          body: JSON.stringify(attempt.current),
+          body: JSON.stringify({...attempt.current,spend,cost,mode:wallet.mode}),
           signal: AbortSignal.timeout(90000),
         },
       );
@@ -89,6 +97,7 @@ export default function VoicePage() {
         setMessage(response.status === 503 ? 'Audio generation is unavailable. Error code: ' + (['disabled', 'database_config', 'cookie_config', 'network', 'database_key_format', 'database_dns', 'database_header', 'database_timeout', 'database_connection', 'database_access', 'database_schema', 'meter', 'setup'].includes(code) ? code : 'service') : response.status === 429 ? 'You’ve reached the limit. Please try again later.' : 'We could not generate your audio. Please try again.');
         return;
       }
+      if(wallet.mode==="test"){attempt.current=null;setMessage("Credit test complete. Test mode does not generate audio.");return;}
       const blob = await response.blob();
       if (!blob.size || !['audio/wav','audio/mpeg'].includes(blob.type)) throw Error();
       setAudio({script,url:URL.createObjectURL(blob),extension:blob.type === 'audio/wav' ? 'wav':'mp3'});
@@ -96,7 +105,7 @@ export default function VoicePage() {
       sessionStorage.removeItem('vox-script');
       setMessage('');
     } catch { setMessage('Check your connection and try again.'); }
-    finally { setBusy(false); }
+    finally { setBusy(false);setRevision(v=>v+1); }
   }
   return <main className="vox" lang="en">
     <aside>
@@ -104,7 +113,7 @@ export default function VoicePage() {
       <p className="studio-label">Text <span aria-hidden="true">≈</span> to Speech</p>
     </aside>
     <section className="desk"><div className="studio">
-      <VoiceAccess gate={gate} open={openGate} close={closeGate} notify={setMessage} />
+      <VoiceAccess gate={gate} open={openGate} close={closeGate} notify={setMessage} wallet={wallet} setWallet={setWallet} revision={revision} />
       <header><h1><span aria-hidden="true">✳</span> {greeting}!</h1>
         <p>What would you like to hear? Enter your Hausa script below.</p></header>
       <div className="compose">
@@ -112,8 +121,9 @@ export default function VoicePage() {
         <form onSubmit={generate}>
           <textarea aria-label="Your Hausa script" ref={editor} rows={4} required maxLength={1500} value={text}
             onChange={e=>setText(e.target.value)} placeholder="Type or paste your Hausa text here…" />
+          {wallet && <p>{wallet.mode==="test"?"TEST MODE · ":""}Free {wallet.trial} · Credits {wallet.balance} · This script {cost} {spend?"paid":"free"}</p>}
           <div className="actions"><small>{text.length} / 1,500</small>
-            <button type="submit" disabled={busy || !text.trim()}>Generate voice <span aria-hidden="true">↑</span></button></div>
+            <button type="submit" formNoValidate={!wallet} disabled={busy || (!!wallet && !text.trim())}>{wallet ? wallet.mode==="test"?"Test credits":"Generate voice":"Register or log in"} <span aria-hidden="true">↑</span></button></div>
         </form>
       </div>
       <section className="examples" aria-label="Sample scripts"><p>Try a Hausa sample</p>
