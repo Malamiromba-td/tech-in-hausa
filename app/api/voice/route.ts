@@ -119,17 +119,25 @@ async function generate(request: NextRequest) {
       uuid.test(id) && sig === fingerprint(id) ? id : randomUUID();
     const guestCookie = visitor + "." + fingerprint(visitor);
     const freeKey = process.env.AWARRI_FREE_API_KEY;
-    const freeCap =
-      freeKey && process.env.VOX_FREE_HARD_CAP_VERIFIED === "true"
-        ? setting("VOX_FREE_POOL_CHARACTERS")
-        : 0;
+    // Optional one-credit trials. Reuse the atomic lifetime pool, including
+    // previous usage. Never reset quotas or fund a trial on registration.
+    const trials = process.env.VOX_TRIAL_CREDITS !== undefined;
+    const trialBudget = setting("VOX_TRIAL_CREDITS");
+    const length = Array.from(text).length;
+    const units = trials ? Math.ceil(length / 225) * 225 : length;
+    const allowance = trials
+      ? (trialBudget <= 1000 ? trialBudget * 225 : 0)
+      : setting("VOX_FREE_POOL_CHARACTERS");
+    const freeCap = freeKey && process.env.VOX_FREE_HARD_CAP_VERIFIED === "true"
+      ? allowance : 0;
+    if (trials && freeCap && length > 225 && !user) return reply(422, "trial_length");
     const reserve = (job: string, pool: number) => db.rpc("vox_reserve", {
       job,
       network: fingerprint("ip:" + ip),
       visitor,
       member_id: user?.id ?? null,
-      units: Array.from(text).length,
-      guest_limit: setting("VOX_GUEST_CHARACTERS") || freeCap,
+      units,
+      guest_limit: trials ? 225 : setting("VOX_GUEST_CHARACTERS") || freeCap,
       pool_limit: pool,
     });
     let jobId = input.requestId;
