@@ -27,7 +27,7 @@ export default function VoicePage() {
   const [gate,setGate]=useState(false);
   const closeGate=useCallback(()=>{setGate(false);sessionStorage.removeItem('vox-checkout');localStorage.removeItem('vox-resume-account');},[]);
   useEffect(()=>{
-    if(sessionStorage.getItem('vox-checkout') || localStorage.getItem('vox-resume-account')) {
+    if(new URLSearchParams(location.search).get('account')==='1' || sessionStorage.getItem('vox-checkout') || localStorage.getItem('vox-resume-account')) {
       setGate(true);
       setText(sessionStorage.getItem('vox-script') || '');
     }
@@ -73,6 +73,11 @@ export default function VoicePage() {
       );
       if (!response.ok) {
         const code = (await response.json().catch(()=>({}))).code;
+        if (code==='trial_length') {
+          attempt.current=null;
+          setMessage('Don gwaji kyauta, a rage rubutun zuwa haruffa 225 ko ƙasa da haka.');
+          return;
+        }
         if (code==='signup' || code==='payment' || code==='session') {
           attempt.current=null;
           sessionStorage.setItem('vox-checkout','1');
@@ -112,6 +117,7 @@ export default function VoicePage() {
       </div>
       <section className="examples" aria-label="Misalan rubutu"><p>Gwada ɗaya daga cikin waɗannan</p>
         {examples.map(([label, sample]) => <button key={label} disabled={busy} onClick={() => {setText(sample);editor.current?.focus();}}>{label}</button>)}</section>
+      <button type="button" onClick={()=>setGate(true)} style={{marginTop:16,fontWeight:600,color:"#11675e",textDecoration:"underline"}}>Yi rajista ko shiga asusunka</button>
       <div role="status">{busy ? <div className="waiting"><i aria-hidden="true" />Ana shirya sautinka…</div> : message}</div>
       {busy && <small className="elapsed" role="timer">Lokacin jira · {seconds} s</small>}
       {audio && <>
