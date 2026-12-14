@@ -73,6 +73,11 @@ export default function VoicePage() {
       );
       if (!response.ok) {
         const code = (await response.json().catch(()=>({}))).code;
+        if (code==='trial_length') {
+          attempt.current=null;
+          setMessage('Don gwaji kyauta, a rage rubutun zuwa haruffa 225 ko ƙasa da haka.');
+          return;
+        }
         if (code==='signup' || code==='payment' || code==='session') {
           attempt.current=null;
           sessionStorage.setItem('vox-checkout','1');
