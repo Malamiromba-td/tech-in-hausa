@@ -10,14 +10,21 @@ export async function voiceHeaders(): Promise<Record<string, string>> {
   return token ? { Authorization: "Bearer " + token } : {};
 }
 
+export type Wallet = {
+  mode:"test"|"live"; balance:number; trial:number;
+  packs:{name:string;id:string;credits:number;kobo:number}[];
+  history:{ref:string;kind:string;units:number;kobo:number;state:string;created_at:string}[];
+  people?:{id:string;display_name:string;email:string;verified:boolean;paid_kobo:number;balance:number;used:number;purchased:number}[];
+};
 export default function VoiceAccess({
   gate,
   close,
-  notify,
+  notify, wallet, setWallet, revision,
 }: {
   gate: boolean;
   close: () => void;
   notify: (s: string) => void;
+  wallet?: Wallet; setWallet:(v:Wallet|undefined)=>void; revision:number;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [email, setEmail] = useState("");
@@ -46,17 +53,27 @@ export default function VoiceAccess({
   const [signed, setSigned] = useState(false);
   const [busy, setBusy] = useState(false);
   const [hint, setHint] = useState("");
-  const [pack, setPack] = useState<{
-    available: boolean;
-    amount: number;
-    credits: number;
-  }>();
-  useEffect(() => {
-    const sub = auth?.auth.onAuthStateChange((_event, session) =>
-      setSigned(Boolean(session)),
-    );
-    return () => sub?.data.subscription.unsubscribe();
-  }, []);
+  const [page,setPage]=useState(0);
+  const [identity,setIdentity]=useState("");
+  const [refresh,setRefresh]=useState(0);
+  useEffect(()=>{
+    const sub=auth?.auth.onAuthStateChange((_event,session)=>{
+      setIdentity(session?.user.email||"");
+      setSigned(Boolean(session));
+      if(!session) setWallet(undefined);
+    });
+    return ()=>sub?.data.subscription.unsubscribe();
+  },[setWallet]);
+  useEffect(()=>{
+    let current=true;
+    if(!identity) return;
+    (async()=>{
+      const r=await fetch("/api/voice/checkout?start="+page*50,{headers:await voiceHeaders(),cache:"no-store"});
+      const body=r.ok ? await r.json() : undefined;
+      if(current) setWallet(body);
+    })().catch(()=>{if(current)setWallet(undefined)});
+    return ()=>{current=false};
+  },[identity,page,refresh,revision,gate,setWallet]);
   useEffect(() => {
     if (!gate) {
       dialog.current?.close();
@@ -65,11 +82,6 @@ export default function VoiceAccess({
     dialog.current?.showModal();
     setLogin(new URLSearchParams(location.search).get("account") === "1");
     setHint("");
-    if (!auth) return;
-    fetch("/api/voice/checkout")
-      .then((r) => r.json())
-      .then(setPack)
-      .catch(() => setPack(undefined));
   }, [gate]);
   useEffect(() => {
     const ref = new URLSearchParams(location.search).get("reference");
@@ -85,6 +97,7 @@ export default function VoiceAccess({
       });
       if (r.ok) {
         history.replaceState(null, "", location.pathname);
+        setRefresh(v=>v+1);
         close();
         notify("An tabbatar da biyan kuɗi. Za ka iya ci gaba.");
       } else
@@ -93,7 +106,7 @@ export default function VoiceAccess({
         );
     })().catch(() => notify("An samu matsala wajen tabbatar da biyan kuɗi."));
   }, [signed, close, notify]);
-  async function proceed() {
+  async function proceed(pack?:string) {
     setBusy(true);
     try {
       if (!signed && auth) {
@@ -109,9 +122,10 @@ export default function VoiceAccess({
         );
         return;
       }
+      if(!pack) return;
       const r = await fetch("/api/voice/checkout", {
         method: "POST",
-        headers: await voiceHeaders(),
+        headers: {"Content-Type":"application/json",...await voiceHeaders()}, body: JSON.stringify({pack}),
       });
       const result = await r.json();
       if (!r.ok) throw Error();
@@ -137,11 +151,35 @@ export default function VoiceAccess({
       >
         ×
       </button>
-      {!pack?.available ? <div className="vox-join">
+      <div className="vox-join">
         <strong style={{color:"#14736a",letterSpacing:2}}>VOX</strong>
         {signed && auth ? <>
           <h2 id="vox-gate-title">Asusunka na VOX</h2>
-          <p>Ka shiga asusunka. Za mu sanar da kai idan an buɗe ƙarin dama.</p>
+          <p style={{overflowWrap:"anywhere"}}>{identity}</p>
+          {wallet ? <>
+            <div style={{background:"#113d38",color:"white",borderRadius:16,padding:18}}>
+              {wallet.mode==="test" && <b>GWAJI KAWAI · Ba za a cire kuɗi ko samar da sauti ba.</b>}
+              <p style={{fontSize:24,fontWeight:700}}>Kiredit {wallet.balance}</p>
+              Kyauta · {wallet.trial} daga cikin 2
+            </div>
+            <p>Kiredit 1 ga kowane rukuni na haruffa 225. Mafi ƙarancin amfani kiredit 1 ne a kowane saƙo.</p>
+            {wallet.packs.map(p=><button type="button" key={p.id} disabled={busy} onClick={()=>void proceed(p.id)}
+              style={{display:"flex",justifyContent:"space-between",padding:12,width:"100%",border:"1px solid #c8ddd6",borderRadius:12,marginBottom:8}}>
+              <span>{p.name} · {p.credits}</span><b>₦{(p.kobo/100).toLocaleString()}</b>
+            </button>)}
+            <p role="status">{hint}</p>
+            <details><summary>Tarihin asusu</summary>
+              {wallet.history.map(e=><p key={e.ref}>{new Date(e.created_at).toLocaleDateString()} · {e.kind} · {e.units} · {e.state}
+                {e.kobo>0 && <small style={{display:"block",overflowWrap:"anywhere"}}>₦{e.kobo/100} · {e.ref}</small>}</p>)}
+            </details>
+            {wallet.people && <details style={{marginBlock:18}}><summary>Admin · VOX</summary>
+              {wallet.people.map(p=><article key={p.id} style={{paddingBlock:12,borderBottom:"1px solid #ddd",overflowWrap:"anywhere"}}>
+                <b>{p.display_name}</b><br/>{p.email} · {p.verified?"Verified":"Pending"}<br/>
+                ₦{(p.paid_kobo/100).toLocaleString()} paid · {p.purchased} purchased · {p.used} used · {p.balance} left
+              </article>)}
+              <button disabled={!page} onClick={()=>setPage(page-1)}>Previous</button> · <button disabled={wallet.people.length<50} onClick={()=>setPage(page+1)}>Next</button>
+            </details>}
+          </> : <p>Ka shiga asusunka. Ba a samu bayanin kiredit a yanzu ba.</p>}
           <button type="button" onClick={() => void auth?.auth.signOut({scope:"local"})}>Fita daga asusu</button>
         </> : login && auth ? <>
           <h2 id="vox-gate-title">Shiga asusunka</h2>
@@ -152,10 +190,10 @@ export default function VoiceAccess({
           <p role="status">{hint}</p>
           <button type="button" onClick={()=>{setLogin(false);setHint("");}}>Yi rajista</button>
         </> : <>
-        <h2 id="vox-gate-title">{registered ? "Mun karɓi buƙatarka" : "Shiga jerin masu jira"}</h2>
+        <h2 id="vox-gate-title">{registered ? "Mun karɓi buƙatarka" : "Yi rajistar VOX"}</h2>
         {registered ? <p role="status">Mun gode! Idan an riga an yi rajista da wannan imel, ba za a buɗe wani asusu ba. Rajista ba ta ƙara damar gwaji nan take.</p> :
           <>
-            <p>Idan damar gwaji ta ƙare, cika fom ɗin nan domin mu sanar da kai idan an buɗe ƙarin dama.</p>
+            <p>Cika fom ɗin nan don buɗe asusu da shiga jerin masu jira. Za a ba kowane asusu kiredit biyu na gwaji idan akwai dama. Idan kana da asusu, danna “Shiga asusunka”.</p>
             <form onSubmit={e => { e.preventDefault(); void join(e.currentTarget); }}
               style={{display:"grid", gap:14,padding:0}}>
               <label>Suna<input name="name" autoComplete="name" required maxLength={80} /></label>
@@ -172,46 +210,7 @@ export default function VoiceAccess({
         {auth ? <button style={{marginTop:14,textDecoration:"underline"}} type="button" onClick={()=>{setHint("");setLogin(true);}}>Shiga asusunka</button> :
           <a style={{display:"block",marginTop:14,textDecoration:"underline"}} href="https://tech-in-hausa.vercel.app/voice?account=1">Shiga asusunka na VOX</a>}
         </>}
-      </div> : <>
-      <h2 id="vox-gate-title">
-        {signed ? "Ƙara kuɗin amfani" : "An kai iyakar amfani kyauta"}
-      </h2>
-      {!signed && (
-        <p>
-          Ka buɗe asusu ko ka shiga da imel ɗinka domin sayen ƙarin damar samar
-          da murya.
-        </p>
-      )}
-      {signed && pack?.available && (
-        <p>
-          Haruffa {pack.credits.toLocaleString()} a kan ₦
-          {(pack.amount / 100).toLocaleString()}.
-        </p>
-      )}
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            void proceed();
-          }}
-        >
-          {!signed && (
-            <label>
-              Imel ɗinka
-              <input
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                autoComplete="email"
-              />
-            </label>
-          )}
-          <button disabled={busy || !pack?.available || !auth}>
-            {signed ? "Biya ta Paystack" : "Aika hanyar shiga"}
-          </button>
-        </form>
-      <p role="status">{hint}</p>
-      </>}
+      </div>
     </dialog>
   );
 }

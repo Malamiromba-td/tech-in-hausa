@@ -1,7 +1,7 @@
 'use client';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 
-import VoiceAccess, {voiceHeaders} from './VoiceAccess';
+import VoiceAccess, {voiceHeaders,type Wallet} from './VoiceAccess';
 
 const examples = [
   ["Gabatarwa", "Barkanmu da sake haɗuwa a TechInHausa. A yau za mu koyi yadda ake sarrafa sauti da waya."],
@@ -11,6 +11,10 @@ const examples = [
 
 export default function VoicePage() {
   const [text,setText] = useState('');
+  const [wallet,setWallet]=useState<Wallet>();
+  const [revision,setRevision]=useState(0);
+  const cost=Math.ceil(Array.from(text.trim()).length/225);
+  const spend=!!wallet && cost>wallet.trial;
   const [busy,setBusy] = useState(false);
   const [seconds,setSeconds] = useState(0);
   const player = useRef<HTMLDialogElement>(null);
@@ -50,7 +54,11 @@ export default function VoicePage() {
   async function generate(event:FormEvent) {
     event.preventDefault();
     const script = text.trim();
-    if (busy || !script) return;
+    if (busy) return;
+    if (!wallet) {setGate(true);return;}
+    if (!script) return;
+    if (spend && wallet.balance<cost) {setMessage("Kiredit bai isa ba. A rage rubutun ko a sayi ƙari.");setGate(true);return;}
+    if (spend && !window.confirm("Za a cire kiredit "+cost+" daga asusunka. A ci gaba?")) return;
     setSeconds(0);
     setBusy(true);
     setAudio(undefined);
@@ -67,7 +75,7 @@ export default function VoicePage() {
           credentials: siteGuest ? 'include' : 'same-origin',
           redirect: 'error',
           headers: {'Content-Type': 'application/json', ...auth},
-          body: JSON.stringify(attempt.current),
+          body: JSON.stringify({...attempt.current,spend,cost,mode:wallet.mode}),
           signal: AbortSignal.timeout(90000),
         },
       );
@@ -88,6 +96,11 @@ export default function VoicePage() {
         setMessage(response.status === 503 ? 'Ba a iya fara samar da sauti a yanzu. Lambar matsala: ' + (['disabled', 'database_config', 'cookie_config', 'network', 'database_key_format', 'database_dns', 'database_header', 'database_timeout', 'database_connection', 'database_access', 'database_schema', 'meter', 'setup'].includes(code) ? code : 'service') : response.status === 429 ? 'An kai iyakar amfani. A sake gwadawa daga baya.' : 'An samu matsala wajen samar da sauti. A sake gwadawa.');
         return;
       }
+      if (wallet.mode==="test") {
+        attempt.current=null;
+        setMessage("An kammala gwajin kiredit. Ba a samar da sauti a yanayin gwaji.");
+        return;
+      }
       const blob = await response.blob();
       if (!blob.size || !['audio/wav','audio/mpeg'].includes(blob.type)) throw Error();
       setAudio({script,url:URL.createObjectURL(blob),extension:blob.type === 'audio/wav' ? 'wav':'mp3'});
@@ -95,10 +108,10 @@ export default function VoicePage() {
       sessionStorage.removeItem('vox-script');
       setMessage('');
     } catch { setMessage('Haɗin ya katse. A sake gwadawa.'); }
-    finally { setBusy(false); }
+    finally { setBusy(false);setRevision(v=>v+1); }
   }
   return <main className="vox" lang="ha">
-    <VoiceAccess gate={gate} close={closeGate} notify={setMessage} />
+    <VoiceAccess gate={gate} close={closeGate} notify={setMessage} wallet={wallet} setWallet={setWallet} revision={revision} />
     <aside>
       <div className="identity"><a href="/" aria-label="TechInHausa"><img src="/TECHINHAUSA%20NEW%20LOGO%20PNG.png" alt="TechInHausa" width="40" height="36" /></a><b>VOX</b></div>
       <p className="studio-label">Rubutu <span aria-hidden="true">≈</span> Zuwa Murya</p>
@@ -111,13 +124,14 @@ export default function VoicePage() {
         <form onSubmit={generate}>
           <textarea aria-label="Rubutunka" ref={editor} rows={4} required maxLength={1500} value={text}
             onChange={e=>setText(e.target.value)} placeholder="Rubuta ko manna rubutunka a nan…" />
+          {wallet && <p style={{fontSize:14,padding:8}}>{wallet.mode==="test"?"GWAJI KAWAI · ":""}Kyauta {wallet.trial} · Kiredit {wallet.balance} · Wannan saƙon {cost} {spend?"daga asusu":"kyauta"}</p>}
           <div className="actions"><small>{text.length} / 1,500</small>
-            <button type="submit" disabled={busy || !text.trim()}>Maida rubutu zuwa murya <span aria-hidden="true">↑</span></button></div>
+            <button type="submit" formNoValidate={!wallet} disabled={busy || (!!wallet && !text.trim())}>{wallet ? wallet.mode==="test"?"Gwada kiredit":"Maida rubutu zuwa murya":"Yi rajista ko shiga"} <span aria-hidden="true">↑</span></button></div>
         </form>
       </div>
       <section className="examples" aria-label="Misalan rubutu"><p>Gwada ɗaya daga cikin waɗannan</p>
         {examples.map(([label, sample]) => <button key={label} disabled={busy} onClick={() => {setText(sample);editor.current?.focus();}}>{label}</button>)}</section>
-      <button type="button" onClick={()=>setGate(true)} style={{marginTop:16,fontWeight:600,color:"#11675e",textDecoration:"underline"}}>Yi rajista ko shiga asusunka</button>
+      <button type="button" onClick={()=>setGate(true)} style={{marginTop:16,fontWeight:600,color:"#11675e",textDecoration:"underline"}}>{wallet?"Asusunka · Kiredit "+wallet.balance:"Yi rajista ko shiga asusunka"}</button>
       <div role="status">{busy ? <div className="waiting"><i aria-hidden="true" />Ana shirya sautinka…</div> : message}</div>
       {busy && <small className="elapsed" role="timer">Lokacin jira · {seconds} s</small>}
       {audio && <>
