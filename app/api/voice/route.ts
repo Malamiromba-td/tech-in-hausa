@@ -36,6 +36,8 @@ export async function POST(request: NextRequest) {
   try {
     if (!process.env.NEXT_PUBLIC_SUPABASE_URL || !process.env.SUPABASE_SERVICE_ROLE_KEY)
       return reply(503, "database_config");
+    if (!/^[A-Za-z0-9._-]+$/.test(process.env.SUPABASE_SERVICE_ROLE_KEY.trim()))
+      return reply(503, "database_key_format");
     if ((process.env.VOX_COOKIE_SECRET?.length ?? 0) < 32)
       return reply(503, "cookie_config");
     const db = database();
@@ -67,6 +69,13 @@ export async function POST(request: NextRequest) {
     const { data, error, status } = await reserve(jobId, freeCap);
     if (error) {
       console.error("VOX quota reservation failed", { status, code: error.code });
+      if (status === 0) {
+        const detail = error.message + " " + error.details;
+        const reason = /ENOTFOUND|EAI_AGAIN/i.test(detail) ? "database_dns"
+          : /header|ByteString/i.test(detail) ? "database_header"
+          : /timeout|timed out/i.test(detail) ? "database_timeout" : "database_connection";
+        return reply(503, reason);
+      }
       if (status === 401 || status === 403 || error.code === "42501")
         return reply(503, "database_access");
       if (error.code === "PGRST202") return reply(503, "database_schema");
