@@ -55,7 +55,7 @@ export default function VoicePage() {
           setGate(true);setMessage('');return;
         }
         if (code==='duplicate' || code==='generation') attempt.current=null;
-        setMessage(response.status === 503 ? 'Har yanzu ana haɗa wannan shafi da Awarri.' : response.status === 429 ? 'An kai iyakar amfani. A sake gwadawa daga baya.' : 'An samu matsala wajen samar da sauti. A sake gwadawa.');
+        setMessage(response.status === 503 ? 'Ba a iya fara samar da sauti a yanzu. Lambar matsala: ' + (['disabled', 'database_config', 'cookie_config', 'network', 'database_access', 'database_schema', 'meter', 'setup'].includes(code) ? code : 'service') : response.status === 429 ? 'An kai iyakar amfani. A sake gwadawa daga baya.' : 'An samu matsala wajen samar da sauti. A sake gwadawa.');
         return;
       }
       const blob = await response.blob();

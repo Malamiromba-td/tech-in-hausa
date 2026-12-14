@@ -26,7 +26,7 @@ export async function POST(request: NextRequest) {
   if (!text || text.length > 1500 || !uuid.test(input.requestId))
     return reply(422, "script");
   const key = process.env.AWARRI_API_KEY;
-  if (process.env.VOX_ENABLED !== "true") return reply(503, "setup");
+  if (process.env.VOX_ENABLED !== "true") return reply(503, "disabled");
   let user;
   try {
     user = await member(request);
@@ -34,6 +34,10 @@ export async function POST(request: NextRequest) {
     return reply(401, "session");
   }
   try {
+    if (!process.env.NEXT_PUBLIC_SUPABASE_URL || !process.env.SUPABASE_SERVICE_ROLE_KEY)
+      return reply(503, "database_config");
+    if ((process.env.VOX_COOKIE_SECRET?.length ?? 0) < 32)
+      return reply(503, "cookie_config");
     const db = database();
     // Vercel overwrites this header. On other hosts require a trusted adapter.
     const ip = process.env.VERCEL
@@ -60,8 +64,14 @@ export async function POST(request: NextRequest) {
       pool_limit: pool,
     });
     let jobId = input.requestId;
-    const { data, error } = await reserve(jobId, freeCap);
-    if (error) return reply(503, "meter");
+    const { data, error, status } = await reserve(jobId, freeCap);
+    if (error) {
+      console.error("VOX quota reservation failed", { status, code: error.code });
+      if (status === 401 || status === 403 || error.code === "42501")
+        return reply(503, "database_access");
+      if (error.code === "PGRST202") return reply(503, "database_schema");
+      return reply(503, "meter");
+    }
     const attach = (r: Response) => {
       r.headers.append(
         "Set-Cookie",
