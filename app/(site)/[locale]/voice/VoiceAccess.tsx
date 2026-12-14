@@ -17,17 +17,39 @@ export type Wallet = {
   people?:{id:string;display_name:string;email:string;verified:boolean;paid_kobo:number;balance:number;used:number;purchased:number}[];
 };
 export default function VoiceAccess({
-  gate,
+  gate, open,
   close,
   notify, wallet, setWallet, revision,
 }: {
-  gate: boolean;
+  gate: boolean; open: () => void;
   close: () => void;
   notify: (s: string) => void;
   wallet?: Wallet; setWallet:(v:Wallet|undefined)=>void; revision:number;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [email, setEmail] = useState("");
+  const [seconds, setSeconds] = useState(0);
+  const initialError = useRef("");
+  useEffect(() => {
+    const params = new URLSearchParams(location.hash.slice(1));
+    const code = params.get("error_code") || new URLSearchParams(location.search).get("error_code");
+    if (code) {
+      initialError.current = code === "otp_expired"
+        ? "Your login link expired or was already used. Request a new link below."
+        : "This login link could not be verified. Request a fresh link below.";
+      open();
+    }
+    const tick = () => setSeconds(Math.max(0, Math.ceil((Number(localStorage.getItem("vox-next-login")) - Date.now()) / 1000)) || 0);
+    tick();
+    const timer = window.setInterval(tick, 1000);
+    return () => window.clearInterval(timer);
+  }, [open]);
+  function showAccount(signIn: boolean) {
+    setLogin(signIn);
+    setRegistered(false);
+    setHint("");
+    open();
+  }
   const [login, setLogin] = useState(false);
   const [registered, setRegistered] = useState(false);
   async function join(form: HTMLFormElement) {
@@ -44,10 +66,10 @@ export default function VoiceAccess({
           consent: fields.has("consent") }),
         signal: AbortSignal.timeout(20000),
       });
-      if (res.ok && (await res.json()).code === "received") setRegistered(true);
-      else setHint(res.status === 429 ? "A dakata na ɗan lokaci, sannan a sake gwadawa."
-        : res.status === 422 ? "A duba suna da adireshin imel." : "Ba a kammala rajista ba. A sake gwadawa.");
-    } catch { setHint("Haɗin intanet ya katse. A sake gwadawa."); }
+      if (res.ok && (await res.json()).code === "received") {setEmail(String(fields.get("email") || "").trim());setRegistered(true);}
+      else setHint(res.status === 429 ? "Too many attempts. Please wait ten minutes before trying again."
+        : res.status === 422 ? "Check your name and email address." : "Registration failed. Please try again.");
+    } catch { setHint("Check your connection and try again."); }
     finally { setBusy(false); }
   }
   const [signed, setSigned] = useState(false);
@@ -77,11 +99,16 @@ export default function VoiceAccess({
   useEffect(() => {
     if (!gate) {
       dialog.current?.close();
+      setLogin(false);setHint("");
       return;
     }
     dialog.current?.showModal();
-    setLogin(new URLSearchParams(location.search).get("account") === "1");
-    setHint("");
+    if (initialError.current || new URLSearchParams(location.search).get("account")==="1") {
+      setLogin(true);
+      setHint(initialError.current);
+      initialError.current="";
+      history.replaceState(null,"",location.pathname);
+    }
   }, [gate]);
   useEffect(() => {
     const ref = new URLSearchParams(location.search).get("reference");
@@ -99,27 +126,43 @@ export default function VoiceAccess({
         history.replaceState(null, "", location.pathname);
         setRefresh(v=>v+1);
         close();
-        notify("An tabbatar da biyan kuɗi. Za ka iya ci gaba.");
+        notify("Payment confirmed. Your credits are ready.");
       } else
         notify(
-          "Ana jiran tabbatar da biyan kuɗi. Sake buɗe wannan shafin don dubawa.",
+          "Payment is pending. Refresh this page to check again.",
         );
-    })().catch(() => notify("An samu matsala wajen tabbatar da biyan kuɗi."));
+    })().catch(() => notify("We could not verify this payment. Please check your history before paying again."));
   }, [signed, close, notify]);
   async function proceed(pack?:string) {
     setBusy(true);
     try {
       if (!signed && auth) {
-        localStorage.setItem("vox-resume-account", "1");
+        if (seconds > 0) return;
+        const {data} = await auth.auth.getSession();
+        if (data.session) {setSigned(true);return;}
         const { error } = await auth.auth.signInWithOtp({
-          email,
-          options: { shouldCreateUser: false, emailRedirectTo: location.origin + location.pathname },
+          email: email.trim().toLowerCase(),
+          options: { shouldCreateUser: false, emailRedirectTo: location.origin + "/voice" },
         });
-        setHint(
-          error
-            ? "Ba a aika imel ɗin ba. Sake gwadawa."
-            : "Duba imel ɗinka ka buɗe hanyar tabbatarwa.",
-        );
+        if (!error || error.status===429 || error.code==="over_email_send_rate_limit") {
+          localStorage.setItem("vox-next-login",String(Date.now()+60000));
+          setSeconds(60);
+        }
+        if (!error) {
+          localStorage.setItem("vox-resume-account","1");
+          setHint("Check your inbox and spam folder. Open the newest login link in this browser.");
+        } else {
+          const code=error.code || String(error.status || "unknown");
+          setHint(error.status===429 || code==="over_email_send_rate_limit"
+            ? "Too many email requests. Check your inbox for the last link. If the limit continues, try again later. ("+code+")"
+            : code==="otp_disabled" || code==="signup_disabled"
+            ? "Use your registered email address or select Register first. ("+code+")"
+            : code==="email_address_invalid" || code==="validation_failed"
+            ? "Check the email address and try again. ("+code+")"
+            : error.status && error.status>=500
+            ? "The email service couldn’t send a login link. Please try again later. ("+code+")"
+            : "We couldn’t send the login link. Check your email address and connection. ("+code+")");
+        }
         return;
       }
       if(!pack) return;
@@ -131,44 +174,51 @@ export default function VoiceAccess({
       if (!r.ok) throw Error();
       location.assign(result.url);
     } catch {
-      setHint("Ba a samu damar ci gaba ba. Sake gwadawa.");
+      setHint("We could not connect. Please try again.");
     } finally {
       setBusy(false);
     }
   }
-  return (
+  return (<>
+    <nav className="vox-account" aria-label="VOX account">
+      {signed ? <button type="button" onClick={()=>showAccount(false)}>My account</button> : <>
+        {auth ? <button type="button" onClick={()=>showAccount(true)}>Log in</button> :
+          <a href="https://tech-in-hausa.vercel.app/voice?account=1">Log in</a>}
+        <button className="register" type="button" onClick={()=>showAccount(false)}>Register</button>
+      </>}
+    </nav>
     <dialog
       ref={dialog}
       className="vox-dialog"
       aria-labelledby="vox-gate-title"
-      onCancel={close}
+      onCancel={close} lang="en"
     >
       <button
         type="button"
         className="dismiss"
         onClick={close}
-        aria-label="Rufe"
+        aria-label="Close"
       >
         ×
       </button>
       <div className="vox-join">
         <strong style={{color:"#14736a",letterSpacing:2}}>VOX</strong>
         {signed && auth ? <>
-          <h2 id="vox-gate-title">Asusunka na VOX</h2>
+          <h2 id="vox-gate-title">Your VOX account</h2>
           <p style={{overflowWrap:"anywhere"}}>{identity}</p>
           {wallet ? <>
             <div style={{background:"#113d38",color:"white",borderRadius:16,padding:18}}>
-              {wallet.mode==="test" && <b>GWAJI KAWAI · Ba za a cire kuɗi ko samar da sauti ba.</b>}
-              <p style={{fontSize:24,fontWeight:700}}>Kiredit {wallet.balance}</p>
-              Kyauta · {wallet.trial} daga cikin 2
+              {wallet.mode==="test" && <b>Test mode · No charge or audio generation.</b>}
+              <p style={{fontSize:24,fontWeight:700}}>Credits {wallet.balance}</p>
+              Free credits · {wallet.trial} of 2
             </div>
-            <p>Kiredit 1 ga kowane rukuni na haruffa 225. Mafi ƙarancin amfani kiredit 1 ne a kowane saƙo.</p>
+            <p>One credit covers up to 225 characters per request.</p>
             {wallet.packs.map(p=><button type="button" key={p.id} disabled={busy} onClick={()=>void proceed(p.id)}
               style={{display:"flex",justifyContent:"space-between",padding:12,width:"100%",border:"1px solid #c8ddd6",borderRadius:12,marginBottom:8}}>
               <span>{p.name} · {p.credits}</span><b>₦{(p.kobo/100).toLocaleString()}</b>
             </button>)}
             <p role="status">{hint}</p>
-            <details><summary>Tarihin asusu</summary>
+            <details><summary>Account history</summary>
               {wallet.history.map(e=><p key={e.ref}>{new Date(e.created_at).toLocaleDateString()} · {e.kind} · {e.units} · {e.state}
                 {e.kobo>0 && <small style={{display:"block",overflowWrap:"anywhere"}}>₦{e.kobo/100} · {e.ref}</small>}</p>)}
             </details>
@@ -179,38 +229,38 @@ export default function VoiceAccess({
               </article>)}
               <button disabled={!page} onClick={()=>setPage(page-1)}>Previous</button> · <button disabled={wallet.people.length<50} onClick={()=>setPage(page+1)}>Next</button>
             </details>}
-          </> : <p>Ka shiga asusunka. Ba a samu bayanin kiredit a yanzu ba.</p>}
-          <button type="button" onClick={() => void auth?.auth.signOut({scope:"local"})}>Fita daga asusu</button>
+          </> : <p>You’re signed in. Your balance is currently unavailable.</p>}
+          <button type="button" onClick={() => void auth?.auth.signOut({scope:"local"})}>Log out</button>
         </> : login && auth ? <>
-          <h2 id="vox-gate-title">Shiga asusunka</h2>
+          <h2 id="vox-gate-title">Log in</h2>
           <form onSubmit={e=>{e.preventDefault();void proceed();}}>
-            <label>Imel ɗin da ka yi rajista da shi<input type="email" autoComplete="email" required value={email} onChange={e=>setEmail(e.target.value)} /></label>
-            <button disabled={busy}>Aika hanyar shiga</button>
+            <label>Email address<input type="email" autoComplete="email" required value={email} onChange={e=>setEmail(e.target.value)} /></label>
+            <button disabled={busy || seconds>0}>{busy?"Sending…":seconds>0?"Try again in "+seconds+"s":"Send login link"}</button>
           </form>
           <p role="status">{hint}</p>
-          <button type="button" onClick={()=>{setLogin(false);setHint("");}}>Yi rajista</button>
+          <button type="button" onClick={()=>{setLogin(false);setHint("");}}>Register</button>
         </> : <>
-        <h2 id="vox-gate-title">{registered ? "Mun karɓi buƙatarka" : "Yi rajistar VOX"}</h2>
-        {registered ? <p role="status">Mun gode! Idan an riga an yi rajista da wannan imel, ba za a buɗe wani asusu ba. Rajista ba ta ƙara damar gwaji nan take.</p> :
+        <h2 id="vox-gate-title">{registered ? "Registration received" : "Register for VOX"}</h2>
+        {registered ? <p role="status">Thank you. Log in with your email to verify your account. Registering again won’t reset your trial.</p> :
           <>
-            <p>Cika fom ɗin nan don buɗe asusu da shiga jerin masu jira. Za a ba kowane asusu kiredit biyu na gwaji idan akwai dama. Idan kana da asusu, danna “Shiga asusunka”.</p>
+            <p>Join the waitlist and we’ll email you when more access is available.</p>
             <form onSubmit={e => { e.preventDefault(); void join(e.currentTarget); }}
               style={{display:"grid", gap:14,padding:0}}>
-              <label>Suna<input name="name" autoComplete="name" required maxLength={80} /></label>
-              <label>Adireshin imel<input type="email" name="email" autoComplete="email" required maxLength={254} /></label>
+              <label>Full name<input name="name" autoComplete="name" required maxLength={80} /></label>
+              <label>Email address<input type="email" name="email" autoComplete="email" required maxLength={254} /></label>
               <input hidden style={{display:"none"}} name="website" autoComplete="off" tabIndex={-1} />
               <label style={{display:"flex",gap:10,alignItems:"start",fontSize:14}}>
                 <input style={{width:18,height:18,flexShrink:0}} type="checkbox" name="consent" required />
-                Na amince a buɗe mini asusun VOX kuma a sanar da ni ta imel idan an buɗe ƙarin dama.
+                I agree to create a VOX account and receive email updates about access.
               </label>
-              <button type="submit" disabled={busy} style={{margin:0,minHeight:46}}>{busy ? "Ana aikawa…" : "Yi rajista kyauta"}</button>
+              <button type="submit" disabled={busy} style={{margin:0,minHeight:46}}>{busy ? "Submitting…" : "Create free account"}</button>
             </form>
             <p role="status">{hint}</p>
           </>}
-        {auth ? <button style={{marginTop:14,textDecoration:"underline"}} type="button" onClick={()=>{setHint("");setLogin(true);}}>Shiga asusunka</button> :
-          <a style={{display:"block",marginTop:14,textDecoration:"underline"}} href="https://tech-in-hausa.vercel.app/voice?account=1">Shiga asusunka na VOX</a>}
+        {auth ? <button style={{marginTop:14,textDecoration:"underline"}} type="button" onClick={()=>{setHint("");setLogin(true);}}>Log in</button> :
+          <a style={{display:"block",marginTop:14,textDecoration:"underline"}} href="https://tech-in-hausa.vercel.app/voice?account=1">Log in to VOX</a>}
         </>}
       </div>
     </dialog>
-  );
+  </>);
 }
