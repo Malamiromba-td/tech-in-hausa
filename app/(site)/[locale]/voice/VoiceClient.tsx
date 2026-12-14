@@ -57,7 +57,20 @@ export default function VoicePage() {
     setMessage('');
     if (attempt.current?.text !== script) attempt.current = {text:script,requestId:crypto.randomUUID()};
     try {
-      const response = await fetch('/api/voice',{method:'POST',headers:{'Content-Type':'application/json',...await voiceHeaders()},body:JSON.stringify(attempt.current),signal:AbortSignal.timeout(90000)});
+      const auth = await voiceHeaders();
+      const siteGuest = window.location.origin === 'https://techinhausa.org' &&
+        !new Headers(auth).has('authorization');
+      const response = await fetch(
+        siteGuest ? 'https://tech-in-hausa.vercel.app/api/voice' : '/api/voice',
+        {
+          method: 'POST',
+          credentials: siteGuest ? 'include' : 'same-origin',
+          redirect: 'error',
+          headers: {'Content-Type': 'application/json', ...auth},
+          body: JSON.stringify(attempt.current),
+          signal: AbortSignal.timeout(90000),
+        },
+      );
       if (!response.ok) {
         const code = (await response.json().catch(()=>({}))).code;
         if (code==='signup' || code==='payment' || code==='session') {
