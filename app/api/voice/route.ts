@@ -1,29 +1,171 @@
-export const maxDuration = 90;
-const fail = (status: number) => new Response(null, {status, headers: {'Cache-Control':'no-store'}});
+import { randomUUID } from "node:crypto";
+import { NextRequest } from "next/server";
+import {
+  database,
+  fingerprint,
+  member,
+  reply,
+  setting,
+  smallBody,
+  uuid,
+} from "@/lib/vox";
 
-export async function POST(request: Request) {
-  if (request.headers.get('content-type')?.split(';')[0] !== 'application/json') return fail(415);
-  const origin = request.headers.get('origin');
-  if (origin && origin !== new URL(request.url).origin) return fail(403);
-  if (Number(request.headers.get('content-length')) > 16384) return fail(413);
+export const maxDuration = 90;
+export async function POST(request: NextRequest) {
+  if (request.headers.get("origin") !== request.nextUrl.origin)
+    return reply(403, "origin");
+  if (request.headers.get("content-type")?.split(";")[0] !== "application/json")
+    return reply(415, "json");
   let input;
-  try { input = await request.json(); } catch { return fail(400); }
-  const text = typeof input?.text === 'string' ? input.text.trim() : '';
-  if (!text || text.length > 1500 || typeof input.requestId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(input.requestId)) return fail(422);
-  const key = process.env.AWARRI_API_KEY;
-  if (!key) return fail(503);
   try {
-    const job = await fetch('https://api.studio.awarri.com/v1/voice/tts/synthesize', {
-      method:'POST', redirect:'error', signal:AbortSignal.timeout(60000),
-      headers:{'Content-Type':'application/json','X-API-Key':key,'X-Idempotency-Key':input.requestId},
-      body:JSON.stringify({text,language:'hausa'})
+    input = JSON.parse((await smallBody(request)).toString());
+  } catch {
+    return reply(400, "body");
+  }
+  const text = typeof input?.text === "string" ? input.text.trim() : "";
+  if (!text || text.length > 1500 || !uuid.test(input.requestId))
+    return reply(422, "script");
+  const key = process.env.AWARRI_API_KEY;
+  if (process.env.VOX_ENABLED !== "true") return reply(503, "disabled");
+  let user;
+  try {
+    user = await member(request);
+  } catch {
+    return reply(401, "session");
+  }
+  try {
+    if (!process.env.NEXT_PUBLIC_SUPABASE_URL || !process.env.SUPABASE_SERVICE_ROLE_KEY)
+      return reply(503, "database_config");
+    if (!/^[A-Za-z0-9._-]+$/.test(process.env.SUPABASE_SERVICE_ROLE_KEY.trim()))
+      return reply(503, "database_key_format");
+    if ((process.env.VOX_COOKIE_SECRET?.length ?? 0) < 32)
+      return reply(503, "cookie_config");
+    const db = database();
+    // Vercel overwrites this header. On other hosts require a trusted adapter.
+    const ip = process.env.VERCEL
+      ? request.headers.get("x-vercel-forwarded-for")?.split(",")[0].trim()
+      : null;
+    if (!ip) return reply(503, "network");
+    const cookie = request.cookies.get("__Host-vox")?.value || "";
+    const [id, sig] = cookie.split(".");
+    const visitor =
+      uuid.test(id) && sig === fingerprint(id) ? id : randomUUID();
+    const guestCookie = visitor + "." + fingerprint(visitor);
+    const freeKey = process.env.AWARRI_FREE_API_KEY;
+    const freeCap =
+      freeKey && process.env.VOX_FREE_HARD_CAP_VERIFIED === "true"
+        ? setting("VOX_FREE_POOL_CHARACTERS")
+        : 0;
+    const reserve = (job: string, pool: number) => db.rpc("vox_reserve", {
+      job,
+      network: fingerprint("ip:" + ip),
+      visitor,
+      member_id: user?.id ?? null,
+      units: Array.from(text).length,
+      guest_limit: setting("VOX_GUEST_CHARACTERS") || freeCap,
+      pool_limit: pool,
     });
-    if (!job.ok) return fail(job.status === 429 ? 429 : 502);
-    const {audioUrl,audioFormat} = await job.json();
-    const url = new URL(audioUrl);
-    if (url.origin !== 'https://storage.googleapis.com' || url.username || url.password || !['wav','mp3'].includes(audioFormat)) return fail(502);
-    const audio = await fetch(url,{redirect:'error',signal:AbortSignal.timeout(20000)});
-    if (!audio.ok || !audio.body) return fail(502);
-    return new Response(audio.body,{headers:{'Content-Type':audioFormat === 'wav' ? 'audio/wav' : 'audio/mpeg','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
-  } catch { return fail(502); }
+    let jobId = input.requestId;
+    const { data, error, status } = await reserve(jobId, freeCap);
+    if (error) {
+      console.error("VOX quota reservation failed", { status, code: error.code });
+      if (status === 0) {
+        const detail = error.message + " " + error.details;
+        const reason = /ENOTFOUND|EAI_AGAIN/i.test(detail) ? "database_dns"
+          : /header|ByteString/i.test(detail) ? "database_header"
+          : /timeout|timed out/i.test(detail) ? "database_timeout" : "database_connection";
+        return reply(503, reason);
+      }
+      if (status === 401 || status === 403 || error.code === "42501")
+        return reply(503, "database_access");
+      if (error.code === "PGRST202") return reply(503, "database_schema");
+      return reply(503, "meter");
+    }
+    const attach = (r: Response) => {
+      r.headers.append(
+        "Set-Cookie",
+        "__Host-vox=" +
+          guestCookie +
+          "; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=31536000",
+      );
+      return r;
+    };
+    if (data !== "free" && data !== "paid")
+      return attach(
+        reply(
+          data === "signup" ? 401 : data === "payment" ? 402 : 409,
+          String(data),
+        ),
+      );
+    try {
+      const providerKey = data === "free" ? freeKey : key;
+      if (!providerKey) throw Error("configuration");
+      const synthesize = (apiKey: string) => fetch(
+        "https://api.studio.awarri.com/v1/voice/tts/synthesize",
+        {
+          method: "POST",
+          redirect: "error",
+          signal: AbortSignal.timeout(60000),
+          headers: {
+            "Content-Type": "application/json",
+            "X-API-Key": apiKey,
+            "X-Idempotency-Key": jobId,
+          },
+          body: JSON.stringify({ text, language: "hausa" }),
+        },
+      );
+      let job = await synthesize(providerKey);
+      if (data === "free" && (job.status === 400 || job.status === 403)) {
+        const failure = await job.clone().json().catch(() => ({}));
+        if (failure.errorCode === "API_KEY_CREDIT_LIMIT_REACHED" ||
+            failure.errorCode === "INSUFFICIENT_CREDITS") {
+          const closed = await db.rpc("vox_finish", {job: jobId, delivered: false});
+          if (closed.error) return attach(reply(503, "meter"));
+          if (!user) return attach(reply(401, "signup"));
+          jobId = randomUUID();
+          const paid = await reserve(jobId, 0);
+          if (paid.error) return attach(reply(503, "meter"));
+          if (paid.data === "payment") return attach(reply(402, "payment"));
+          if (paid.data !== "paid" || !key) throw Error("configuration");
+          job = await synthesize(key);
+        }
+      }
+      if (!job.ok) throw Error("provider");
+      const { audioUrl, audioFormat } = await job.json();
+      const url = new URL(audioUrl);
+      if (
+        url.origin !== "https://storage.googleapis.com" ||
+        url.username ||
+        url.password ||
+        !["mp3", "wav"].includes(audioFormat)
+      )
+        throw Error("audio");
+      const audio = await fetch(url, {
+        redirect: "error",
+        signal: AbortSignal.timeout(20000),
+      });
+      if (!audio.ok || !audio.body) throw Error("audio");
+      const bytes = await smallBody(audio, 4_000_000);
+      if (!bytes.byteLength) throw Error("size");
+      const result = await db.rpc("vox_finish", {
+        job: jobId,
+        delivered: true,
+      });
+      if (result.error) throw Error("meter");
+      return attach(
+        new Response(new Uint8Array(bytes), {
+          headers: {
+            "Content-Type": audioFormat === "mp3" ? "audio/mpeg" : "audio/wav",
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+          },
+        }),
+      );
+    } catch {
+      await db.rpc("vox_finish", { job: jobId, delivered: false });
+      return attach(reply(502, "generation"));
+    }
+  } catch {
+    return reply(503, "setup");
+  }
 }
