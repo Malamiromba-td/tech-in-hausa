@@ -45,6 +45,40 @@ export async function POST(request: NextRequest) {
   return generate(request);
 }
 
+// Pending accounts have no password, session or confirmed email. Only an
+// administrator can assign the waitlist tag. Never expose the directory.
+const attempts = new Map<string, { count: number; until: number }>();
+async function register(request: NextRequest, input: Record<string, unknown>) {
+  const name = typeof input.name === "string" ? input.name.trim() : "";
+  const email = typeof input.email === "string" ? input.email.trim().toLowerCase() : "";
+  if (input.website) return reply(200, "received");
+  if (!name || name.length > 80 || /[<>\x00-\x1f]/.test(name) ||
+      email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
+      input.consent !== true) return reply(422, "invalid");
+  try {
+    const ip = request.headers.get("x-vercel-forwarded-for")?.split(",")[0].trim();
+    if (!ip || process.env.VERCEL_ENV !== "production") return reply(503, "setup");
+    const now = Date.now();
+    const id = fingerprint("waitlist:" + ip);
+    const entry = attempts.get(id);
+    if (!entry || entry.until <= now) {
+      if (attempts.size >= 5000) {
+        attempts.forEach((v, k) => { if (v.until <= now) attempts.delete(k); });
+        if (attempts.size >= 5000) return reply(429, "limit");
+      }
+      attempts.set(id, { count: 1, until: now + 600000 });
+    } else if (++entry.count > 5) return reply(429, "limit");
+    const { error } = await database().auth.admin.createUser({
+      email, email_confirm: false,
+      user_metadata: { full_name: name },
+      app_metadata: { vox_waitlist: true, vox_consent_at: new Date().toISOString() },
+    });
+    if (error && !["email_exists", "user_already_exists"].includes(error.code || ""))
+      return reply(error.status === 429 ? 429 : 503, "registration");
+    return reply(200, "received");
+  } catch { return reply(503, "registration"); }
+}
+
 async function generate(request: NextRequest) {
   if (request.headers.get("content-type")?.split(";")[0] !== "application/json")
     return reply(415, "json");
@@ -54,6 +88,7 @@ async function generate(request: NextRequest) {
   } catch {
     return reply(400, "body");
   }
+  if (input?.action === "waitlist") return register(request, input);
   const text = typeof input?.text === "string" ? input.text.trim() : "";
   if (!text || text.length > 1500 || !uuid.test(input.requestId))
     return reply(422, "script");
