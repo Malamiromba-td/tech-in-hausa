@@ -11,9 +11,41 @@ import {
 } from "@/lib/vox";
 
 export const maxDuration = 90;
+// Keep guest metering on the VOX deployment so Vercel sees each visitor's IP.
+function isSiteGuest(request: NextRequest) {
+  return request.nextUrl.origin === "https://tech-in-hausa.vercel.app" &&
+    request.headers.get("origin") === "https://techinhausa.org" &&
+    !request.headers.has("authorization");
+}
+
+function allowSite(response: Response) {
+  response.headers.set("Access-Control-Allow-Origin", "https://techinhausa.org");
+  response.headers.set("Access-Control-Allow-Credentials", "true");
+  response.headers.append("Vary", "Origin");
+  return response;
+}
+
+export function OPTIONS(request: NextRequest) {
+  if (!isSiteGuest(request) || request.headers.get("access-control-request-method") !== "POST")
+    return reply(403, "origin");
+  return allowSite(new Response(null, {
+    status: 204,
+    headers: {
+      "Access-Control-Allow-Methods": "POST",
+      "Access-Control-Allow-Headers": "Content-Type",
+      "Cache-Control": "no-store",
+    },
+  }));
+}
+
 export async function POST(request: NextRequest) {
+  if (isSiteGuest(request)) return allowSite(await generate(request));
   if (request.headers.get("origin") !== request.nextUrl.origin)
     return reply(403, "origin");
+  return generate(request);
+}
+
+async function generate(request: NextRequest) {
   if (request.headers.get("content-type")?.split(";")[0] !== "application/json")
     return reply(415, "json");
   let input;
@@ -86,7 +118,8 @@ export async function POST(request: NextRequest) {
         "Set-Cookie",
         "__Host-vox=" +
           guestCookie +
-          "; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=31536000",
+          "; Path=/; Secure; HttpOnly; Max-Age=31536000; " +
+          (isSiteGuest(request) ? "SameSite=None; Partitioned" : "SameSite=Lax"),
       );
       return r;
     };
